@@ -23,12 +23,13 @@ uv venv -p 3.12 .venv && uv pip install -p .venv/bin/python -r requirements.txt
 | `github_pat`    | read-only token used to fetch the accounts repo          |
 | `user_password` | password users enter to open the app                     |
 | `github_repo`   | optional, defaults to `Chappel-and-Wakes-Colne-Cricket-Club/accounts` |
+| `github_branch` | optional, defaults to the repo's default branch          |
 
 On Streamlit Community Cloud, paste the same keys into the app's Secrets settings.
 
 ## Data updates
 
-Data is fetched from the repo's default branch through the GitHub API and cached for an
+Data is fetched from `github_branch` (or the repo's default branch if it isn't set) through the GitHub API and cached for an
 hour. **Refresh data from GitHub** in the sidebar fetches the latest commit straight away.
 The sidebar shows which commit is loaded.
 

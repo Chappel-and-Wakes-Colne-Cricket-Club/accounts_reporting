@@ -33,6 +33,10 @@ def _repo() -> str:
     return st.secrets.get("github_repo", DEFAULT_REPO)
 
 
+def _branch() -> str | None:
+    return st.secrets.get("github_branch")
+
+
 def _get(path: str, raw: bool = False) -> requests.Response:
     token = st.secrets.get("github_pat")
     if not token:
@@ -54,7 +58,7 @@ def _get(path: str, raw: bool = False) -> requests.Response:
 @st.cache_data(ttl=CACHE_TTL, show_spinner="Fetching accounts from GitHub…")
 def load_snapshot() -> dict:
     """Latest commit, the file tree and the text of every CSV, pinned to one commit."""
-    branch = _get("").json()["default_branch"]
+    branch = _branch() or _get("").json()["default_branch"]
     commit = _get(f"/commits/{branch}").json()
     sha = commit["sha"]
     tree = _get(f"/git/trees/{sha}?recursive=1").json()["tree"]
