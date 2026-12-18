@@ -89,6 +89,9 @@ payments = data.online_payments(snap)
 # --- Overview -------------------------------------------------------------------
 
 def row_value(df, mask, year):
+    # A summary can lag behind the others (e.g. 2026 I&E started, balance sheet not yet).
+    if year not in df.columns:
+        return float("nan")
     hit = df.loc[mask, year]
     return hit.iloc[0] if len(hit) else float("nan")
 
