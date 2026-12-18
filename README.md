@@ -38,3 +38,7 @@ The sidebar shows which commit is loaded.
 - **Files**: browse or download any file in the repo, including new CSVs (e.g. banking, stripe).
 
 New year columns (e.g. `2026`) in the annual summary CSVs are picked up automatically.
+
+## Licence
+
+MIT – see [LICENSE](LICENSE).
