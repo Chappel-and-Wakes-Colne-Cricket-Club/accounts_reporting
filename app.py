@@ -1,0 +1,397 @@
+"""CWCCC accounts reporting – Streamlit app.
+
+Run with:  streamlit run app.py
+"""
+
+from __future__ import annotations
+
+import hmac
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+import data
+
+st.set_page_config(page_title="CWCCC Accounts", page_icon="🏏", layout="wide")
+
+
+def money(x) -> str:
+    if pd.isna(x):
+        return "–"
+    return f"-£{abs(x):,.0f}" if x < 0 else f"£{x:,.0f}"
+
+
+def money_df(df: pd.DataFrame, cols) -> "pd.io.formats.style.Styler":
+    return df.style.format({c: money for c in cols})
+
+
+# --- Access control -------------------------------------------------------------
+
+def require_password() -> None:
+    expected = st.secrets.get("user_password")
+    if not expected:
+        st.error("No `user_password` is set in secrets.toml, so the app is locked.")
+        st.stop()
+    if st.session_state.get("authenticated"):
+        return
+
+    st.title("🏏 CWCCC Accounts")
+    with st.form("login"):
+        pw = st.text_input("Password", type="password")
+        ok = st.form_submit_button("Log in")
+    if ok:
+        if hmac.compare_digest(pw.encode(), str(expected).encode()):
+            st.session_state["authenticated"] = True
+            st.rerun()
+        st.error("Incorrect password.")
+    st.stop()
+
+
+require_password()
+
+
+# --- Data -----------------------------------------------------------------------
+
+try:
+    snap = data.load_snapshot()
+except Exception as exc:  # show the failure rather than a traceback
+    st.error(f"Could not load the accounts from GitHub: {exc}")
+    if st.button("Try again"):
+        st.cache_data.clear()
+        st.rerun()
+    st.stop()
+
+with st.sidebar:
+    st.header("🏏 CWCCC Accounts")
+    st.caption(
+        f"Data: `{snap['repo']}` @ [{snap['sha'][:7]}]({snap['url']})  \n"
+        f"{snap['message']}  \n"
+        f"Committed {snap['date']:%d %b %Y %H:%M} UTC"
+    )
+    if st.button("🔄 Refresh data from GitHub", width="stretch"):
+        st.cache_data.clear()
+        st.rerun()
+    if st.button("Log out", width="stretch"):
+        st.session_state.clear()
+        st.rerun()
+
+ie = data.income_and_expenditure(snap)
+bs = data.balance_sheet(snap)
+weekly = data.weekly_totals(snap)
+payments = data.online_payments(snap)
+
+(tab_overview, tab_ie, tab_bs, tab_weekly, tab_online, tab_files) = st.tabs(
+    ["Overview", "Income & expenditure", "Balance sheet", "Weekly takings", "Online payments", "Files"]
+)
+
+
+# --- Overview -------------------------------------------------------------------
+
+def row_value(df, mask, year):
+    hit = df.loc[mask, year]
+    return hit.iloc[0] if len(hit) else float("nan")
+
+
+with tab_overview:
+    st.header("Overview")
+    if ie is None or bs is None:
+        st.info("Annual summaries not found in the repository.")
+    else:
+        years = data.year_columns(ie)
+        cur, prev = years[0], (years[1] if len(years) > 1 else None)
+        st.subheader(f"Year ended 31 December {cur}")
+
+        figures = [
+            ("Total income", ie, ie["Category"] == "Total income"),
+            ("Total expenditure", ie, ie["Category"] == "Total expenditure"),
+            ("Surplus / (deficit)", ie, ie["Section"] == "Result"),
+            ("Total net assets", bs, bs["Item"] == "Total net assets"),
+            ("Cash at bank", bs, bs["Item"] == "Cash at bank"),
+        ]
+        for col, (label, df, mask) in zip(st.columns(len(figures)), figures):
+            now = row_value(df, mask, cur)
+            delta = None if prev is None else now - row_value(df, mask, prev)
+            col.metric(
+                label,
+                money(now),
+                None if delta is None or pd.isna(delta) else f"{money(delta)} vs {prev}",
+                delta_color="inverse" if label == "Total expenditure" else "normal",
+            )
+
+        totals = ie[ie["Category"].isin(["Total income", "Total expenditure"]) | (ie["Section"] == "Result")]
+        long = totals.melt(id_vars=["Category"], value_vars=years, var_name="Year", value_name="£")
+        st.altair_chart(
+            alt.Chart(long)
+            .mark_bar()
+            .encode(
+                x=alt.X("Year:N", title=None),
+                xOffset="Category:N",
+                y=alt.Y("£:Q", title="£"),
+                color=alt.Color("Category:N", title=None),
+                tooltip=["Year", "Category", alt.Tooltip("£:Q", format=",.0f")],
+            )
+            .properties(height=320),
+            width="stretch",
+        )
+
+    if weekly is not None:
+        latest = weekly["WeekStart"].dt.year.max()
+        this_year = weekly[weekly["WeekStart"].dt.year == latest]
+        st.subheader(f"{latest} till & card takings (PayPal / Zettle)")
+        st.caption(
+            f"Weeks {this_year['WeekStart'].min():%d %b} – {this_year['WeekEnd'].max():%d %b %Y}. "
+            "See the Weekly takings tab for detail."
+        )
+        by_cat = this_year.groupby("Category")["Amount"].sum().sort_values(ascending=False)
+        cols = st.columns(min(len(by_cat), 4) + 1)
+        cols[0].metric("Total", money(by_cat.sum()))
+        for c, (cat, amt) in zip(cols[1:], by_cat.head(4).items()):
+            c.metric(cat, money(amt))
+
+
+# --- Income & expenditure ---------------------------------------------------------
+
+with tab_ie:
+    st.header("Income & expenditure account")
+    if ie is None:
+        st.info("`annual_summaries/income_and_expenditure.csv` not found.")
+    else:
+        years = data.year_columns(ie)
+        table = ie[["Section", "Line"] + years].copy()
+        if len(years) > 1:
+            table["Change"] = table[years[0]] - table[years[1]]
+        num_cols = [c for c in table.columns if c not in ("Section", "Line")]
+
+        def bold_totals(row):
+            is_total = ie.loc[row.name, "is_total"] or ie.loc[row.name, "Section"] == "Result"
+            return ["font-weight: bold" if is_total else ""] * len(row)
+
+        st.dataframe(
+            money_df(table, num_cols).apply(bold_totals, axis=1),
+            hide_index=True,
+            width="stretch",
+            height=(len(table) + 1) * 35 + 3,
+        )
+
+        lines = ie[~ie["is_total"] & ie["Section"].isin(["Income", "Expenditure"])]
+        long = lines.melt(id_vars=["Section", "Line"], value_vars=years, var_name="Year", value_name="£")
+        for section in ("Income", "Expenditure"):
+            st.subheader(f"{section} by line")
+            sub = long[long["Section"] == section]
+            st.altair_chart(
+                alt.Chart(sub)
+                .mark_bar()
+                .encode(
+                    y=alt.Y("Line:N", sort="-x", title=None),
+                    x=alt.X("£:Q", title="£"),
+                    yOffset=alt.YOffset("Year:N", sort="descending"),
+                    color=alt.Color("Year:N", sort="descending"),
+                    tooltip=["Line", "Year", alt.Tooltip("£:Q", format=",.0f")],
+                )
+                .properties(height=alt.Step(12)),
+                width="stretch",
+            )
+
+        bt = data.bar_trading(snap)
+        if bt is not None:
+            st.subheader("Note 1 – bar trading")
+            st.dataframe(money_df(bt, data.year_columns(bt)), hide_index=True)
+
+
+# --- Balance sheet ----------------------------------------------------------------
+
+with tab_bs:
+    st.header("Balance sheet at 31 December")
+    if bs is None:
+        st.info("`annual_summaries/balance_sheet.csv` not found.")
+    else:
+        years = data.year_columns(bs)
+        table = bs[["Section", "Item"] + years].copy()
+        if len(years) > 1:
+            table["Change"] = table[years[0]] - table[years[1]]
+        num_cols = [c for c in table.columns if c not in ("Section", "Item")]
+
+        def bold_bs(row):
+            return ["font-weight: bold" if bs.loc[row.name, "is_total"] else ""] * len(row)
+
+        st.dataframe(
+            money_df(table, num_cols).apply(bold_bs, axis=1),
+            hide_index=True,
+            width="stretch",
+            height=(len(table) + 1) * 35 + 3,
+        )
+
+        assets = bs[bs["Section"].isin(["Fixed Assets", "Current Assets"]) & ~bs["is_total"]]
+        long = assets.melt(id_vars=["Section", "Item"], value_vars=years, var_name="Year", value_name="£")
+        long = long[long["£"] != 0]
+        st.subheader("Where the assets are")
+        st.altair_chart(
+            alt.Chart(long)
+            .mark_bar()
+            .encode(
+                x=alt.X("Year:N", title=None),
+                y=alt.Y("sum(£):Q", title="£"),
+                color=alt.Color("Item:N", title=None),
+                tooltip=["Year", "Section", "Item", alt.Tooltip("£:Q", format=",.0f")],
+            )
+            .properties(height=360),
+            width="stretch",
+        )
+
+    fa = data.fixed_assets(snap)
+    if fa is not None:
+        st.subheader("Fixed assets note")
+        st.dataframe(money_df(fa, fa.columns[2:]), hide_index=True, width="stretch")
+
+
+# --- Weekly takings ---------------------------------------------------------------
+
+with tab_weekly:
+    st.header("Weekly takings – PayPal / Zettle")
+    if weekly is None:
+        st.info("`paypal/weeklytotals.csv` not found.")
+    else:
+        lo, hi = weekly["WeekStart"].min().date(), weekly["WeekEnd"].max().date()
+        c1, c2, c3 = st.columns([2, 3, 1])
+        period = c1.date_input("Period", (lo, hi), min_value=lo, max_value=hi, format="DD/MM/YYYY", key="wk_period")
+        start, end = (period[0], period[1]) if len(period) == 2 else (period[0], hi)
+        cats = sorted(weekly["Category"].unique())
+        chosen = c2.multiselect("Categories", cats, default=cats)
+        grain = c3.radio("Group by", ["Week", "Month"], horizontal=True)
+
+        sel = weekly[
+            (weekly["WeekStart"].dt.date >= start)
+            & (weekly["WeekStart"].dt.date <= end)
+            & weekly["Category"].isin(chosen)
+        ].copy()
+        sel["Period"] = sel["WeekStart"] if grain == "Week" else sel["WeekStart"].dt.to_period("M").dt.to_timestamp()
+
+        st.metric("Total in selection", money(sel["Amount"].sum()))
+        agg = sel.groupby(["Period", "Category"], as_index=False)["Amount"].sum()
+        st.altair_chart(
+            alt.Chart(agg)
+            .mark_bar()
+            .encode(
+                x=alt.X("Period:T", title=None, timeUnit="yearmonthdate" if grain == "Week" else "yearmonth"),
+                y=alt.Y("sum(Amount):Q", title="£"),
+                color=alt.Color("Category:N", title=None),
+                tooltip=[alt.Tooltip("Period:T", format="%d %b %Y"), "Category", alt.Tooltip("Amount:Q", format=",.2f")],
+            )
+            .properties(height=360),
+            width="stretch",
+        )
+
+        left, right = st.columns(2)
+        with left:
+            st.subheader("By category and year")
+            pivot = sel.assign(Year=sel["WeekStart"].dt.year.astype(str)).pivot_table(
+                index="Category", columns="Year", values="Amount", aggfunc="sum", fill_value=0
+            )
+            pivot["Total"] = pivot.sum(axis=1)
+            pivot = pivot.sort_values("Total", ascending=False)
+            pivot.loc["Total"] = pivot.sum()
+            st.dataframe(pivot.style.format(money), width="stretch")
+        with right:
+            st.subheader("Cumulative, season on season")
+            cum = sel.groupby("WeekStart", as_index=False)["Amount"].sum().sort_values("WeekStart")
+            cum["Year"] = cum["WeekStart"].dt.year.astype(str)
+            cum["Cumulative"] = cum.groupby("Year")["Amount"].cumsum()
+            cum["Day"] = pd.to_datetime("2000-" + cum["WeekStart"].dt.strftime("%m-%d"))
+            st.altair_chart(
+                alt.Chart(cum)
+                .mark_line(point=True)
+                .encode(
+                    x=alt.X("Day:T", title=None, axis=alt.Axis(format="%b")),
+                    y=alt.Y("Cumulative:Q", title="£ to date"),
+                    color="Year:N",
+                    tooltip=["Year", alt.Tooltip("WeekStart:T", format="%d %b %Y"), alt.Tooltip("Cumulative:Q", format=",.0f")],
+                )
+                .properties(height=320),
+                width="stretch",
+            )
+
+        for path in data.totals_files(snap):
+            kv = data.key_value_totals(snap, path)
+            with st.expander(f"Season totals from `{path}`"):
+                st.dataframe(money_df(kv, ["Amount"]), hide_index=True)
+                for note in kv.attrs.get("notes", []):
+                    st.caption(note)
+
+
+# --- Online payments --------------------------------------------------------------
+
+with tab_online:
+    st.header("Online payments")
+    if payments is None:
+        st.info("`stripe/unified_payments.csv` not found.")
+    else:
+        st.caption(f"From `{data.payments_path(snap)}`.")
+        received = payments[payments["Status"].isin(["Paid", "Refunded"])]
+        c = st.columns(4)
+        c[0].metric("Gross received", money(received["Amount"].sum()))
+        c[1].metric("Refunded", money(received["Refunded"].sum()))
+        c[2].metric("Fees", money(received["Fee"].sum()))
+        c[3].metric("Net of refunds and fees", money(received["Net"].sum() - received["Fee"].sum()))
+
+        monthly = received.assign(Month=received["Date"].dt.to_period("M").dt.to_timestamp())
+        monthly = monthly.groupby(["Month", "Programme"], as_index=False)["Net"].sum()
+        st.altair_chart(
+            alt.Chart(monthly)
+            .mark_bar()
+            .encode(
+                x=alt.X("Month:T", timeUnit="yearmonth", title=None),
+                y=alt.Y("sum(Net):Q", title="£ (net of refunds)"),
+                color=alt.Color("Programme:N", title=None),
+                tooltip=[alt.Tooltip("Month:T", format="%b %Y"), "Programme", alt.Tooltip("Net:Q", format=",.2f")],
+            )
+            .properties(height=320),
+            width="stretch",
+        )
+
+        left, right = st.columns([3, 2])
+        with left:
+            st.subheader("By programme")
+            prog = received.groupby("Programme").agg(
+                Payments=("Amount", "size"), Gross=("Amount", "sum"), Refunded=("Refunded", "sum"),
+                Fees=("Fee", "sum"), Net=("Net", "sum"),
+            ).sort_values("Gross", ascending=False)
+            st.dataframe(prog.style.format({k: money for k in ["Gross", "Refunded", "Fees", "Net"]}), width="stretch")
+        with right:
+            st.subheader("By status (all attempts)")
+            status = payments.groupby("Status").agg(Count=("Amount", "size"), Amount=("Amount", "sum"))
+            st.dataframe(status.style.format({"Amount": money}), width="stretch")
+
+        with st.expander("All payments"):
+            st.dataframe(
+                payments[["Date", "Programme", "Descriptor", "Status", "Amount", "Refunded", "Fee", "Net"]],
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
+                    **{k: st.column_config.NumberColumn(format="£%.2f") for k in ["Amount", "Refunded", "Fee", "Net"]},
+                },
+            )
+
+
+# --- Files ------------------------------------------------------------------------
+
+with tab_files:
+    st.header("Repository files")
+    st.caption("Every file in the accounts repository at the loaded commit. New CSVs appear here automatically.")
+    paths = [f["path"] for f in snap["files"]]
+    path = st.selectbox("File", paths, index=None, placeholder="Choose a file…")
+    if path:
+        name = path.rsplit("/", 1)[-1]
+        if path in snap["csvs"]:
+            text = snap["csvs"][path]
+            try:
+                st.dataframe(data.read_csv(snap, path), width="stretch", hide_index=True)
+            except Exception:
+                st.code(text)
+            st.download_button("Download", text, file_name=name, mime="text/csv")
+        else:
+            blob = data.load_file_bytes(path, snap["sha"])
+            if path.lower().endswith(".md"):
+                st.markdown(blob.decode("utf-8", "replace"))
+            st.download_button("Download", blob, file_name=name)
