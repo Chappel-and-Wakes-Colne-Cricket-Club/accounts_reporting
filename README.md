@@ -3,6 +3,10 @@
 Password-protected Streamlit app that reports on the financial data in the private
 repository <https://github.com/Chappel-and-Wakes-Colne-Cricket-Club/accounts>.
 
+**Open the app:** <https://cwccc-accounts-report.streamlit.app/>
+
+<img src="images/qr_code.png" alt="QR code linking to https://cwccc-accounts-report.streamlit.app/" width="200">
+
 ## Run
 
 ```bash
