@@ -6,6 +6,10 @@ Run with:  streamlit run app.py
 from __future__ import annotations
 
 import hmac
+import math
+import threading
+import time
+from collections import deque
 
 import altair as alt
 import pandas as pd
@@ -28,6 +32,38 @@ def money_df(df: pd.DataFrame, cols) -> "pd.io.formats.style.Styler":
 
 # --- Access control -------------------------------------------------------------
 
+FAILURE_DELAY = 1.0      # seconds every wrong password waits, in its own session
+FREE_FAILURES = 3        # recent failures before the app-wide slowdown starts
+FAILURE_WINDOW = 900     # seconds a failure counts as recent
+MAX_LOCKOUT = 60         # longest app-wide wait between attempts, in seconds
+
+
+@st.cache_resource
+def _login_throttle() -> dict:
+    """Failure record shared by every session, so new sessions can't reset it."""
+    return {"lock": threading.Lock(), "failures": deque(), "next_allowed": 0.0}
+
+
+def _seconds_until_allowed() -> float:
+    t = _login_throttle()
+    with t["lock"]:
+        return max(0.0, t["next_allowed"] - time.monotonic())
+
+
+def _record_failure() -> None:
+    t = _login_throttle()
+    now = time.monotonic()
+    with t["lock"]:
+        failures = t["failures"]
+        failures.append(now)
+        while failures and now - failures[0] > FAILURE_WINDOW:
+            failures.popleft()
+        excess = len(failures) - FREE_FAILURES
+        if excess > 0:
+            # 2, 4, 8, ... seconds, up to MAX_LOCKOUT
+            t["next_allowed"] = now + min(MAX_LOCKOUT, 2 ** excess)
+
+
 def require_password() -> None:
     expected = st.secrets.get("user_password")
     if not expected:
@@ -41,9 +77,20 @@ def require_password() -> None:
         pw = st.text_input("Password", type="password")
         ok = st.form_submit_button("Log in")
     if ok:
+        wait = _seconds_until_allowed()
+        if wait > 0:
+            # Refused without checking the password, so guesses made now are wasted.
+            secs = math.ceil(wait)
+            st.warning(
+                f"Too many failed attempts. Please wait {secs} "
+                f"second{'s' if secs != 1 else ''} and try again."
+            )
+            st.stop()
         if hmac.compare_digest(pw.encode(), str(expected).encode()):
             st.session_state["authenticated"] = True
             st.rerun()
+        _record_failure()
+        time.sleep(FAILURE_DELAY)
         st.error("Incorrect password.")
     st.stop()
 
