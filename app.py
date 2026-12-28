@@ -374,24 +374,34 @@ with tab_weekly:
 with tab_online:
     st.header("Online payments")
     if payments is None:
-        st.info("`stripe/unified_payments.csv` not found.")
+        st.info(f"`{data.PAYMENTS_PATH}` not found, or not in Stripe's balance export format.")
     else:
-        st.caption(f"From `{data.payments_path(snap)}`.")
-        received = payments[payments["Status"].isin(["Paid", "Refunded"])]
-        c = st.columns(4)
-        c[0].metric("Gross received", money(received["Amount"].sum()))
-        c[1].metric("Refunded", money(received["Refunded"].sum()))
-        c[2].metric("Fees", money(received["Fee"].sum()))
-        c[3].metric("Net of refunds and fees", money(received["Net"].sum() - received["Fee"].sum()))
+        st.caption(
+            f"From `{data.PAYMENTS_PATH}`: every movement on the club's Stripe balance, "
+            f"{payments['Date'].min():%d %b %Y} – {payments['Date'].max():%d %b %Y}. "
+            "Refunds and fees count in the month they happened."
+        )
+        pay_years = sorted(payments["Date"].dt.year.unique(), reverse=True)
+        year = st.radio("Year", ["All"] + pay_years, horizontal=True, key="pay_year")
+        shown = payments if year == "All" else payments[payments["Date"].dt.year == year]
+        is_payout = shown["Type"].str.startswith("payout")
+        trading, payouts = shown[~is_payout], shown[is_payout]
 
-        monthly = received.assign(Month=received["Date"].dt.to_period("M").dt.to_timestamp())
+        c = st.columns(5)
+        c[0].metric("Gross received", money(trading["Gross"].sum()))
+        c[1].metric("Refunded", money(trading["Refunded"].sum()))
+        c[2].metric("Fees", money(trading["Fees"].sum()), help="Net of any fees handed back on refunds.")
+        c[3].metric("Net of refunds and fees", money(trading["Net"].sum()))
+        c[4].metric("Paid out to bank", money(payouts["Paid out"].sum()))
+
+        monthly = trading.assign(Month=trading["Date"].dt.to_period("M").dt.to_timestamp())
         monthly = monthly.groupby(["Month", "Programme"], as_index=False)["Net"].sum()
         st.altair_chart(
             alt.Chart(monthly)
             .mark_bar()
             .encode(
                 x=alt.X("Month:T", timeUnit="yearmonth", title=None),
-                y=alt.Y("sum(Net):Q", title="£ (net of refunds)"),
+                y=alt.Y("sum(Net):Q", title="£ (net of refunds and fees)"),
                 color=alt.Color("Programme:N", title=None),
                 tooltip=[alt.Tooltip("Month:T", format="%b %Y"), "Programme", alt.Tooltip("Net:Q", format=",.2f")],
             )
@@ -402,24 +412,33 @@ with tab_online:
         left, right = st.columns([3, 2])
         with left:
             st.subheader("By programme")
-            prog = received.groupby("Programme").agg(
-                Payments=("Amount", "size"), Gross=("Amount", "sum"), Refunded=("Refunded", "sum"),
-                Fees=("Fee", "sum"), Net=("Net", "sum"),
+            prog = trading.groupby("Programme").agg(
+                Payments=("Gross", lambda g: int((g > 0).sum())), Gross=("Gross", "sum"),
+                Refunded=("Refunded", "sum"), Fees=("Fees", "sum"), Net=("Net", "sum"),
             ).sort_values("Gross", ascending=False)
             st.dataframe(prog.style.format({k: money for k in ["Gross", "Refunded", "Fees", "Net"]}), width="stretch")
+            st.caption(f"“{data.NO_PROGRAMME}” is every payment Stripe holds no course details for.")
         with right:
-            st.subheader("By status (all attempts)")
-            status = payments.groupby("Status").agg(Count=("Amount", "size"), Amount=("Amount", "sum"))
-            st.dataframe(status.style.format({"Amount": money}), width="stretch")
-
-        with st.expander("All payments"):
+            st.subheader("Payouts to bank")
             st.dataframe(
-                payments[["Date", "Programme", "Descriptor", "Status", "Amount", "Refunded", "Fee", "Net"]],
+                payouts[["Date", "Paid out"]],
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
+                    "Paid out": st.column_config.NumberColumn(format="£%.2f"),
+                },
+            )
+
+        with st.expander("All transactions"):
+            amounts = ["Gross", "Refunded", "Fees", "Paid out", "Net"]
+            st.dataframe(
+                shown[["Date", "Type", "Programme"] + amounts],
                 hide_index=True,
                 width="stretch",
                 column_config={
                     "Date": st.column_config.DatetimeColumn(format="DD/MM/YYYY HH:mm"),
-                    **{k: st.column_config.NumberColumn(format="£%.2f") for k in ["Amount", "Refunded", "Fee", "Net"]},
+                    **{k: st.column_config.NumberColumn(format="£%.2f") for k in amounts},
                 },
             )
 

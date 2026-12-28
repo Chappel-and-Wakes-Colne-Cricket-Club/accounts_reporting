@@ -13,15 +13,14 @@ DEFAULT_REPO = "Chappel-and-Wakes-Colne-Cricket-Club/accounts"
 API = "https://api.github.com"
 CACHE_TTL = 60 * 60  # seconds; the sidebar "Refresh" button clears it sooner
 
-# Columns of the Stripe export the app uses, and the names it shows them under.
+# Columns of the Stripe balance export the app uses, and the names it shows them under.
 PAYMENT_COLUMNS = {
-    "Created date (UTC)": "Date",
+    "Created (UTC)": "Date",
+    "Type": "Type",
+    "Source": "Source",
     "Amount": "Amount",
-    "Amount Refunded": "Refunded",
     "Fee": "Fee",
-    "Status": "Status",
-    "Statement Descriptor": "Descriptor",
-    "Description": "Description",
+    "Net": "Net",
 }
 
 
@@ -177,35 +176,54 @@ def totals_files(snapshot: dict) -> list[str]:
     return sorted((p for p in snapshot["csvs"] if re.search(r"totals_\d{4}\.csv$", p)), reverse=True)
 
 
-# --- Online payments (Stripe export) --------------------------------------------
+# --- Online payments (Stripe balance export) ------------------------------------
 
-def _programme(row) -> str:
-    desc = row["Description"] if isinstance(row["Description"], str) else ""
-    if ":" in desc:
-        return desc.split(":", 1)[1].split(",")[0].strip()
-    if desc:
-        return desc.strip()
-    return row["Descriptor"] if isinstance(row["Descriptor"], str) and row["Descriptor"] else "Other"
+PAYMENTS_PATH = "stripe/unified_payments.csv"
+NO_PROGRAMME = "Invoices / other"
+ACCOUNT_FEES = "Stripe account fees"
 
 
-PAYMENT_PATHS = ("stripe/unified_payments.csv", "paypal/unified_payments.csv")
-
-
-def payments_path(snapshot: dict) -> str | None:
-    """Where the Stripe export lives (it moved from paypal/ to stripe/)."""
-    return next((p for p in PAYMENT_PATHS if p in snapshot["csvs"]), None)
+def _programme(row) -> str | None:
+    """Courses bought in a charge, from its li_N line items (add-ons are ignored)."""
+    names = {
+        row[c]
+        for c in row.index
+        if re.fullmatch(r"li_\d+_product_name \(metadata\)", c)
+        and isinstance(row[c], str)
+        and row.get(c.replace("_name", "_type_name")) == "Scheme Course"
+    }
+    return " + ".join(sorted(names)) or None
 
 
 def online_payments(snapshot: dict) -> pd.DataFrame | None:
-    path = payments_path(snapshot)
-    if path is None:
+    """Every movement on the Stripe balance, one row each.
+
+    Gross, Refunded, Fees and Paid out are split from the signed Amount so that
+    Gross - Refunded - Fees - Paid out == Net on every row. None if the file is
+    missing or is the older per-payment export, which has different columns.
+    """
+    df = read_csv(snapshot, PAYMENTS_PATH)
+    if df is None or not set(PAYMENT_COLUMNS) <= set(df.columns):
         return None
-    df = read_csv(snapshot, path)
-    df = df[[c for c in PAYMENT_COLUMNS if c in df.columns]].rename(columns=PAYMENT_COLUMNS)
+    programme = df.apply(_programme, axis=1)
+    df = df[list(PAYMENT_COLUMNS)].rename(columns=PAYMENT_COLUMNS)
     df["Date"] = pd.to_datetime(df["Date"])
-    for c in ("Amount", "Refunded", "Fee"):
+    for c in ("Amount", "Fee", "Net"):
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
-    df["Status"] = df["Status"].astype(str)
-    df["Programme"] = df.apply(_programme, axis=1)
-    df["Net"] = df["Amount"] - df["Refunded"]
+
+    charge = df["Type"].isin(["charge", "payment"])
+    refund = df["Type"].str.contains("refund")
+    payout = df["Type"].str.startswith("payout")
+    # What's left is Stripe's own fees, and adjustments that hand fees back.
+    other = ~(charge | refund | payout)
+    df["Gross"] = df["Amount"].where(charge, 0)
+    df["Refunded"] = -df["Amount"].where(refund, 0)
+    df["Fees"] = df["Fee"] - df["Amount"].where(other, 0)
+    df["Paid out"] = -df["Amount"].where(payout, 0)
+
+    # Refunds and adjustments carry no line items; Source is the charge they relate to.
+    by_charge = dict(zip(df.loc[charge, "Source"], programme[charge]))
+    df["Programme"] = programme.fillna(df["Source"].map(by_charge)).fillna(NO_PROGRAMME)
+    df.loc[other & df["Source"].isna(), "Programme"] = ACCOUNT_FEES
+    df.loc[payout, "Programme"] = "Payout to bank"
     return df.sort_values("Date", ascending=False)
