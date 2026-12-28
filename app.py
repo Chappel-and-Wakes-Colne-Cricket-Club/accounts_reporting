@@ -129,7 +129,7 @@ weekly = data.weekly_totals(snap)
 payments = data.online_payments(snap)
 
 (tab_overview, tab_ie, tab_bs, tab_weekly, tab_online, tab_files) = st.tabs(
-    ["Overview", "Income & expenditure", "Balance sheet", "Weekly takings", "Online payments", "Files"]
+    ["Overview", "Income & expenditure", "Balance sheet", "Paypal/Zettle", "Online payments", "Files"]
 )
 
 
@@ -191,7 +191,7 @@ with tab_overview:
         st.subheader(f"{latest} till & card takings (PayPal / Zettle)")
         st.caption(
             f"Weeks {this_year['WeekStart'].min():%d %b} – {this_year['WeekEnd'].max():%d %b %Y}. "
-            "See the Weekly takings tab for detail."
+            "See the Paypal/Zettle tab for detail."
         )
         by_cat = this_year.groupby("Category")["Amount"].sum().sort_values(ascending=False)
         cols = st.columns(min(len(by_cat), 4) + 1)
@@ -295,10 +295,10 @@ with tab_bs:
         st.dataframe(money_df(fa, fa.columns[2:]), hide_index=True, width="stretch")
 
 
-# --- Weekly takings ---------------------------------------------------------------
+# --- Paypal/Zettle ----------------------------------------------------------------
 
 with tab_weekly:
-    st.header("Weekly takings – PayPal / Zettle")
+    st.header("Paypal/Zettle")
     if weekly is None:
         st.info("`paypal/weeklytotals.csv` not found.")
     else:

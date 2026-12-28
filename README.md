@@ -38,7 +38,7 @@ The sidebar shows which commit is loaded.
 - **Overview**: headline figures for the latest year against the year before, plus this season's takings.
 - **Income & expenditure**: the full account with year-on-year change, charts by line, bar trading note.
 - **Balance sheet**: balance sheet, asset mix, fixed assets note.
-- **Weekly takings**: PayPal/Zettle weekly totals, with filters by date and category, a season-on-season cumulative chart and the `totals_YYYY.csv` figures.
+- **Paypal/Zettle**: weekly totals, with filters by date and category, a season-on-season cumulative chart and the `totals_YYYY.csv` figures.
 - **Online payments**: Stripe's balance export (`stripe/unified_payments.csv`) by year, programme and month: gross, refunds, fees, net and payouts to the bank.
 - **Files**: browse or download any file in the repo, including new CSVs (e.g. banking, stripe).
 
