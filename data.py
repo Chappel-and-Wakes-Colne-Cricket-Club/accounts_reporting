@@ -176,7 +176,7 @@ def totals_files(snapshot: dict) -> list[str]:
     return sorted((p for p in snapshot["csvs"] if re.search(r"totals_\d{4}\.csv$", p)), reverse=True)
 
 
-# --- Online payments (Stripe balance export) ------------------------------------
+# --- Stripe balance export ------------------------------------------------------
 
 PAYMENTS_PATH = "stripe/unified_payments.csv"
 NO_PROGRAMME = "Invoices / other"

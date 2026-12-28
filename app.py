@@ -129,7 +129,7 @@ weekly = data.weekly_totals(snap)
 payments = data.online_payments(snap)
 
 (tab_overview, tab_ie, tab_bs, tab_weekly, tab_online, tab_files) = st.tabs(
-    ["Overview", "Income & expenditure", "Balance sheet", "Paypal/Zettle", "Online payments", "Files"]
+    ["Overview", "Income & expenditure", "Balance sheet", "Paypal/Zettle", "Stripe", "Files"]
 )
 
 
@@ -369,10 +369,10 @@ with tab_weekly:
                     st.caption(note)
 
 
-# --- Online payments --------------------------------------------------------------
+# --- Stripe -----------------------------------------------------------------------
 
 with tab_online:
-    st.header("Online payments")
+    st.header("Stripe")
     if payments is None:
         st.info(f"`{data.PAYMENTS_PATH}` not found, or not in Stripe's balance export format.")
     else:
