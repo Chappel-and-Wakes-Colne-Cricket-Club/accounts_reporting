@@ -194,10 +194,12 @@ with tab_overview:
             "See the Paypal/Zettle tab for detail."
         )
         by_cat = this_year.groupby("Category")["Amount"].sum().sort_values(ascending=False)
-        cols = st.columns(min(len(by_cat), 4) + 1)
-        cols[0].metric("Total", money(by_cat.sum()))
-        for c, (cat, amt) in zip(cols[1:], by_cat.head(4).items()):
-            c.metric(cat, money(amt))
+        # Every category in the file, so new ones appear without a code change.
+        cards = [("Total", by_cat.sum()), *by_cat.items()]
+        per_row = 6
+        for i in range(0, len(cards), per_row):
+            for c, (cat, amt) in zip(st.columns(per_row), cards[i:i + per_row]):
+                c.metric(cat, money(amt))
 
 
 # --- Income & expenditure ---------------------------------------------------------
@@ -325,7 +327,7 @@ with tab_weekly:
             .encode(
                 x=alt.X("Period:T", title=None, timeUnit="yearmonthdate" if grain == "Week" else "yearmonth"),
                 y=alt.Y("sum(Amount):Q", title="£"),
-                color=alt.Color("Category:N", title=None),
+                color=alt.Color("Category:N", title=None, scale=alt.Scale(scheme="tableau20")),
                 tooltip=[alt.Tooltip("Period:T", format="%d %b %Y"), "Category", alt.Tooltip("Amount:Q", format=",.2f")],
             )
             .properties(height=360),
