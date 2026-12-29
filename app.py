@@ -157,7 +157,7 @@ with tab_overview:
             ("Total expenditure", ie, ie["Category"] == "Total expenditure"),
             ("Surplus / (deficit)", ie, ie["Section"] == "Result"),
             ("Total net assets", bs, bs["Item"] == "Total net assets"),
-            ("Cash at bank", bs, bs["Item"] == "Cash at bank"),
+            ("Cash at bank", bs, bs["Item"] == "Cash at bank" + "Deposit account - Natwest" + "Deposit account = Lloyds"),
         ]
         for col, (label, df, mask) in zip(st.columns(len(figures)), figures):
             now = row_value(df, mask, cur)
