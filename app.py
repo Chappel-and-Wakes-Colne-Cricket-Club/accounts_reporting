@@ -139,8 +139,8 @@ def row_value(df, mask, year):
     # A summary can lag behind the others (e.g. 2026 I&E started, balance sheet not yet).
     if year not in df.columns:
         return float("nan")
-    hit = df.loc[mask, year]
-    return hit.iloc[0] if len(hit) else float("nan")
+    # Adds up every matching row; NaN if there are none.
+    return df.loc[mask, year].sum(min_count=1)
 
 
 with tab_overview:
@@ -157,7 +157,7 @@ with tab_overview:
             ("Total expenditure", ie, ie["Category"] == "Total expenditure"),
             ("Surplus / (deficit)", ie, ie["Section"] == "Result"),
             ("Total net assets", bs, bs["Item"] == "Total net assets"),
-            ("Cash at bank", bs, bs["Item"] == "Cash at bank" + "Deposit account - Natwest" + "Deposit account = Lloyds"),
+            ("Cash at bank", bs, (bs["Item"] == "Cash at bank") | bs["Item"].str.startswith("Deposit account")),
         ]
         for col, (label, df, mask) in zip(st.columns(len(figures)), figures):
             now = row_value(df, mask, cur)
