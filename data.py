@@ -112,11 +112,12 @@ def income_and_expenditure(snapshot: dict) -> pd.DataFrame | None:
     if df is None:
         return None
     df = _numeric_years(df)
-    df["Item"] = df["Item"].fillna("")
+    for c in ("Section", "Category", "Item"):
+        df[c] = df[c].fillna("").str.strip()
     df["Line"] = df.apply(
         lambda r: f"{r['Category']} – {r['Item']}" if r["Item"] else r["Category"], axis=1
     )
-    df["is_total"] = (df["Item"] == "Subtotal") | df["Category"].str.startswith("Total")
+    df["is_total"] = df["Item"].str.startswith(("Subtotal", "Total")) | df["Category"].str.startswith("Total")
     return df
 
 
